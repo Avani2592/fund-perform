@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Funds Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<style>
+  .card { @apply p-6 rounded-2xl shadow-md bg-white mb-6; }
+  .highlight { @apply bg-blue-100; }
+</style>
+</head>
+<body class="bg-gray-50 font-sans p-6">
+
+<h1 class="text-3xl font-bold mb-6 text-gray-800">Funds Dashboard</h1>
+
+<div class="card">
+  <label class="block mb-2 font-semibold">Upload CSV/JSON Summary:</label>
+  <input type="file" id="summaryFile" accept=".csv,.json" class="mb-4">
+</div>
+
+<div class="card overflow-x-auto">
+  <h2 class="text-xl font-semibold mb-4">Funds Data</h2>
+  <table class="w-full table-auto text-left border-collapse" id="fundsTable">
+    <thead class="bg-gray-200">
+      <tr>
+        <th class="px-4 py-2">#</th>
+        <th class="px-4 py-2">Fund</th>
+        <th class="px-4 py-2">1Y CAGR</th>
+        <th class="px-4 py-2">3Y CAGR</th>
+        <th class="px-4 py-2">5Y CAGR</th>
+        <th class="px-4 py-2">10Y CAGR</th>
+        <th class="px-4 py-2">15Y CAGR</th>
+        <th class="px-4 py-2">Volatility</th>
+        <th class="px-4 py-2">Sharpe</th>
+        <th class="px-4 py-2">Max Drawdown</th>
+        <th class="px-4 py-2">Composite Score</th>
+      </tr>
+    </thead>
+    <tbody id="fundsBody"></tbody>
+  </table>
+</div>
+
+<script>
+
+let summary = [];
+
+document.getElementById('summaryFile').addEventListener('change', e=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = function(evt){
+        if(file.name.endsWith('.json')){
+            summary = JSON.parse(evt.target.result);
+        } else if(file.name.endsWith('.csv')){
+            summary = Papa.parse(evt.target.result, { header:true, skipEmptyLines:true }).data;
+            
+            // Clean & convert numbers
+            summary.forEach(s=>{
+                // Remove % and parse
+                ['1Y','3Y','5Y','10Y','15Y','Volatility','MaxDrawdown'].forEach(k=>{
+                    if(s[k]) {
+                        let val = s[k].toString().replace('%','').trim();
+                        s[k] = val==="" ? 0 : parseFloat(val);
+                    } else {
+                        s[k] = 0;
+                    }
+                });
+
+                // Sharpe conversion
+                s.Sharpe = s.Sharpe ? parseFloat(s.Sharpe.toString().trim()) : 0;
+
+                // Compute a simplified CAGR (avg of 1Y, 3Y, 5Y)
+                s.CAGR = (s['1Y'] + s['3Y'] + s['5Y']) / 3;
+            });
+        }
+        computeComposite();
+        renderTable();
+    };
+    reader.readAsText(file);
+});
+
+// Compute composite score: higher CAGR & Sharpe, lower Drawdown
+function computeComposite(){
+    if(summary.length===0) return;
+
+    const cagr = summary.map(s=>s.CAGR||0);
+    const sharpe = summary.map(s=>s.Sharpe||0);
+    const dd = summary.map(s=>s.MaxDrawdown||0);
+
+    function zscore(arr){ 
+        const m=arr.reduce((a,b)=>a+b,0)/arr.length;
+        const sd=Math.sqrt(arr.reduce((s,x)=>s+(x-m)*(x-m),0)/arr.length)||1;
+        return arr.map(x=>(x-m)/sd);
+    }
+
+    const zC = zscore(cagr), zS=zscore(sharpe), zDD=zscore(dd);
+    summary.forEach((s,i)=> s._composite = (zC[i]||0) + (zS[i]||0) - (zDD[i]||0));
+    summary.sort((a,b)=> b._composite - a._composite);
+}
+
+// Render table
+function renderTable(){
+    const tbody = document.getElementById('fundsBody'); 
+    tbody.innerHTML='';
+    summary.forEach((s,i)=>{
+        const tr = document.createElement('tr');
+        if(i===0) tr.classList.add('highlight'); // top fund highlighted
+        tr.innerHTML = `
+            <td class="px-2 py-1">${i+1}</td>
+            <td class="px-2 py-1">${s.Fund}</td>
+            <td class="px-2 py-1">${s['1Y']}</td>
+            <td class="px-2 py-1">${s['3Y']}</td>
+            <td class="px-2 py-1">${s['5Y']}</td>
+            <td class="px-2 py-1">${s['10Y']}</td>
+            <td class="px-2 py-1">${s['15Y']}</td>
+            <td class="px-2 py-1">${s.Volatility}</td>
+            <td class="px-2 py-1">${s.Sharpe}</td>
+            <td class="px-2 py-1">${s.MaxDrawdown}</td>
+            <td class="px-2 py-1">${s._composite.toFixed(2)}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+</script>
+
+</body>
+</html>
